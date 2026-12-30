@@ -1,0 +1,98 @@
+# ============================================================
+# whoami v1.12.0 for TOS 7 (#1139)
+# - Upstream: https://github.com/traefik/whoami
+#   (Apache-2.0; LICENSE at the release tag v1.12.0:
+#   11,389 B, sha256
+#   34a4a9998cbefc06777d883e31d71be1710cb7e9f6fb15972e1d1e2bb6e3a5d7,
+#   the canonical Apache License 2.0 text. No carve-out.
+#   See research/terramaster-apps-1139.md section 2.)
+# - Image: traefik/whoami:v1.12.0 on Docker Hub.
+#   Measured via the Hub + registry APIs on 2026-12-30:
+#   amd64 5,137,068 B
+#   sha256:80f8bb74f634d45d55967820a702c5fddf01cf92968bb29ed7a3573dd16b0e55,
+#   arm64 4,696,112 B
+#   sha256:fb8458a97e9695115b0367e5ecf2a1a72de48b306acccccd01455b46334d2300;
+#   manifest index sha256:c4717a8d1f0134a7444e24f881160e033991f23027c6c5a9a3f8fd22e70d1d44.
+#   The version tag v1.12.0 is pinned; it is the semver
+#   max tag (97 tags checked). The image config (both
+#   arches) says User unset (root default), WorkingDir
+#   "/", Entrypoint ["/whoami"], no Cmd, ExposedPorts
+#   80/tcp only, no Volumes, no Healthcheck, Env PATH
+#   only, Labels org.opencontainers.image.title=whoami,
+#   source=https://github.com/traefik/whoami,
+#   version=1.12.0, revision=1ce75d01.... Base is
+#   scratch: zoneinfo + CA certificates + the static Go
+#   binary only. History shows no privileged / host
+#   network / docker.sock / device / cap_add / USER /
+#   shell entries.
+# - License: Apache-2.0 (AppSpec license_name).
+# - Single container, ONE published port: the
+#   diagnostic page on 8080 inside (WHOAMI_PORT_NUMBER),
+#   19754 on the NAS. The x-app-meta web port is the
+#   diagnostic page (19754), the review entry.
+# - Non-root: the image runs as root by default (no
+#   USER). This package makes it explicit with user
+#   "1000:1000" (the TOS uid-1000 convention). No
+#   root_exemption is needed: root is avoided, so V1
+#   does not apply. cap_add is not needed (no
+#   privileged ports, no capabilities). The stock
+#   entrypoint is the bare /whoami binary; there is no
+#   wrapper because the scratch image ships no shell.
+#   The port is moved to 8080 with WHOAMI_PORT_NUMBER
+#   because uid 1000 cannot bind the default port 80
+#   and the binary carries no file capability (no
+#   setcap in history). See research section 4.
+# - Stateless: app.go at the v1.12.0 tag performs no
+#   file writes at all (no WriteFile / Mkdir / Create /
+#   OpenFile), so no volumes are mounted on purpose
+#   and D18 cannot occur. There is no config file, no
+#   data directory and no temp-file use.
+# - No authentication by design: anyone on the LAN can
+#   see the request information (hostname, IPs,
+#   headers; environment variables only when
+#   ?env=true is used). No secrets are set in the
+#   container environment, so nothing sensitive can
+#   leak through ?env=true. Plain HTTP, trusted LAN
+#   only.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: traefik/whoami:v1.12.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # Non-root: the scratch image defines no non-root user, but the
+    # single static binary is world-readable/executable, so uid 1000
+    # can run it; the package mounts no volumes and writes no files
+    # (verified from app.go at the v1.12.0 tag, see
+    # research/terramaster-apps-1139.md).
+    user: "1000:1000"
+    # No volumes are mounted on purpose. The binary is stateless:
+    # it writes no files, keeps no data directory and reads no
+    # config file, so there is nothing to persist and D18 cannot
+    # occur (no appdata folder is used at all).
+    ports:
+      - "19754:8080"
+    environment:
+      # The default port 80 cannot be bound by uid 1000 (no file
+      # capability on the binary), so the server is moved to the
+      # unprivileged port 8080 with the upstream-supported env var
+      # (app.go: getEnv("WHOAMI_PORT_NUMBER", "80")).
+      - WHOAMI_PORT_NUMBER=8080
+      # Fixed display name (the default is the container hostname).
+      - WHOAMI_NAME=whoami
+      - TZ=${TZ:-Asia/Shanghai}
+    # No healthcheck: a scratch image ships no shell, curl, wget
+    # or any other tool, and the /whoami binary has no probe mode
+    # (main.go at the v1.12.0 tag takes no arguments and always
+    # starts the server), so there is no in-container command that
+    # could probe the /health endpoint. The service is verified by
+    # the live boot check instead (see
+    # research/terramaster-apps-1139.md). AppSpec declares
+    # healthcheck_exemption for this reason (gatus #17 precedent).
+
+x-app-meta:
+  web:
+    port: 19754
+    protocol: http
